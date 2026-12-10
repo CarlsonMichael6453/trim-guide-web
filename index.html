@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trim Guide</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#14532d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Trim Guide">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Point your phone camera at a bush and get AI trim guides drawn on the live view. A KoiFlame Studios LLC app.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<video id="cam" playsinline muted autoplay disablepictureinpicture></video>
+<canvas id="overlay"></canvas>
+
+<!-- HUD -->
+<header id="hudTop" class="hud" hidden>
+  <div id="status" class="pill" role="status" aria-live="polite">Starting…</div>
+  <div class="spacer"></div>
+  <button id="btnRefresh" class="iconbtn" aria-label="Analyze now">↻</button>
+  <button id="btnSettings" class="iconbtn" aria-label="Settings">⚙</button>
+</header>
+<div id="levelChip" class="pill chip" hidden>Level –</div>
+<div id="banner" class="banner" role="alert" hidden>
+  <span id="bannerText"></span>
+  <button id="bannerAction" class="small" hidden>Settings</button>
+  <button id="bannerClose" class="small ghost" aria-label="Dismiss">✕</button>
+</div>
+
+<section id="card" class="card collapsed" hidden>
+  <button id="cardHead" class="cardhead" aria-expanded="false">
+    <span id="plantName" class="plantname">Looking…</span>
+    <span id="goodChip" class="goodchip" hidden></span>
+    <span class="caret" id="caret">Steps ▴</span>
+  </button>
+  <div id="cardBody">
+    <p id="advice" class="advice"></p>
+    <ol id="steps" class="steps"></ol>
+    <p id="warns" class="warns" hidden></p>
+    <p class="disc">Suggestions, not gospel. Never cut more than about ⅓ of the plant at once.</p>
+  </div>
+</section>
+
+<nav id="hudBottom" class="hud bottom" hidden>
+  <button id="btnSnap" class="btn secondary">Snap check</button>
+  <button id="btnLock" class="btn primary" aria-pressed="false">Lock</button>
+</nav>
+
+<!-- Snap check result -->
+<section id="checkView" class="sheetview" hidden>
+  <div id="stillWrap"><img id="stillImg" alt="Your photo for the check"></div>
+  <div id="checkSheet" class="sheet">
+    <div id="checkBusy" class="busy">Checking your work…</div>
+    <div id="checkResult" hidden>
+      <div class="verdictrow"><span id="verdict" class="verdict"></span><span id="score" class="score"></span></div>
+      <p id="checkSummary" class="advice"></p>
+      <ol id="fixes" class="steps"></ol>
+      <p id="checkWarns" class="warns" hidden></p>
+    </div>
+    <p id="checkError" class="err" hidden></p>
+    <button id="checkBack" class="btn primary wide">Back to camera</button>
+  </div>
+</section>
+
+<!-- Welcome -->
+<section id="welcome" class="screen">
+  <div class="screeninner">
+    <h1>Trim Guide</h1>
+    <p class="tag">Hold your phone up to a bush. AI draws where to cut, and a level line keeps your hedge top straight.</p>
+    <ul class="bullets">
+      <li><b>Guides are suggestions, not gospel.</b> You decide every cut.</li>
+      <li>Never cut more than about <b>⅓</b> of a plant in one go.</li>
+      <li>Watch ladders, wires, blades and nesting birds. Look up before you cut.</li>
+      <li>Drag the level line up or down to sit on the top of your hedge, then keep the phone's line green while you cut.</li>
+      <li>Camera frames go only to the AI service you pick (Gemini or OpenAI) using <b>your own key</b>. No ads, no tracking, no account.</li>
+    </ul>
+    <p id="welcomeKey" class="keystatus"></p>
+    <button id="btnStart" class="btn primary wide">Start camera</button>
+    <button id="btnWelcomeSettings" class="btn secondary wide">Settings &amp; API key</button>
+    <p id="welcomeErr" class="err" hidden></p>
+    <p class="fine">Trim Guide v<span id="ver"></span> · © KoiFlame Studios LLC</p>
+  </div>
+</section>
+
+<!-- Settings -->
+<section id="settings" class="screen light" hidden>
+  <div class="screeninner">
+    <div class="sethead"><h2>Settings</h2><button id="setClose" class="btn primary">Done</button></div>
+
+    <label class="field">AI provider
+      <select id="provider">
+        <option value="gemini">Google Gemini (free tier available)</option>
+        <option value="openai">OpenAI</option>
+        <option value="demo">Demo (fake guides, no AI, no key)</option>
+      </select>
+    </label>
+
+    <div id="geminiBox">
+      <label class="field">Gemini API key
+        <input id="geminiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste key from Google AI Studio">
+      </label>
+      <p class="help">Free key: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a> → Create API key. Saved only on this phone.</p>
+      <label class="field">Gemini model
+        <select id="geminiModelSel"></select>
+      </label>
+      <input id="geminiModelCustom" type="text" class="custom" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="custom model id" hidden>
+    </div>
+
+    <div id="openaiBox" hidden>
+      <label class="field">OpenAI API key
+        <input id="openaiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="sk-…">
+      </label>
+      <p class="help">From <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">platform.openai.com/api-keys</a>. OpenAI bills per use, so add a small spending limit. Saved only on this phone.</p>
+      <label class="field">OpenAI model
+        <select id="openaiModelSel"></select>
+      </label>
+      <input id="openaiModelCustom" type="text" class="custom" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="custom model id" hidden>
+    </div>
+
+    <label class="field">Analyze every <b id="intervalVal">2</b> seconds
+      <input id="interval" type="range" min="1" max="10" step="0.5" value="2">
+    </label>
+    <p class="help">Slower = fewer API calls (free tiers have limits). The app also skips a call when the view hasn't changed.</p>
+    <label class="check"><input id="skipUnchanged" type="checkbox"> Skip calls when the view hasn't changed</label>
+
+    <label class="field">Where are you? (for season advice)
+      <input id="region" type="text" autocomplete="off" spellcheck="false">
+    </label>
+
+    <div class="row">
+      <button id="btnTest" class="btn secondary">Test connection</button>
+      <button id="btnForget" class="btn danger">Forget keys</button>
+    </div>
+    <p id="testResult" class="help" aria-live="polite"></p>
+
+    <h3>About &amp; privacy</h3>
+    <p class="help">Trim Guide is a prototype by KoiFlame Studios LLC. Guides are AI suggestions and can be wrong. Keys and settings live in this browser's localStorage only; nothing is sent to us. Camera frames (about 640 px JPEGs) are sent to your chosen AI provider only while the camera screen is live and unlocked, or when you tap Snap check. No ads, no analytics, no cookies. <span id="callCount"></span></p>
+  </div>
+</section>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
