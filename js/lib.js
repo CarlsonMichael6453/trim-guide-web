@@ -1,31 +1,60 @@
 // Trim Guide - pure helpers (no DOM). Unit-tested in tests/lib.test.mjs.
 // (c) KoiFlame Studios LLC
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.1.1";
 
 export const GEMINI_MODELS = [
-  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (fastest, free tier)" },
-  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (smarter, slower, free tier)" },
-  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (free tier)" },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (best for free keys)" },
+  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (smarter, slower)" },
+  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (tiny free daily limit)" },
 ];
 export const OPENAI_MODELS = [
   { id: "gpt-5.6-luna", label: "GPT-5.6 Luna (small, cheapest)" },
   { id: "gpt-5.4-mini", label: "GPT-5.4 mini" },
 ];
 
+export const SETTINGS_SCHEMA = 2;
+
 export const DEFAULT_SETTINGS = {
+  schema: SETTINGS_SCHEMA,
   provider: "gemini", // "gemini" | "openai" | "demo"
   geminiKey: "",
   openaiKey: "",
   geminiModel: "gemini-3.5-flash-lite",
   openaiModel: "gpt-5.6-luna",
-  intervalSec: 2,
-  region: "Oregon, USA (Pacific Northwest)",
+  intervalSec: 5, // free Gemini keys allow only a handful of calls per minute
+  region: "", // empty: season advice goes by the phone's time zone
   skipUnchanged: true,
 };
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 export { clamp };
+
+/* ---------------------------------------------------------------- settings */
+
+// v0.1.0 saved its defaults together with the key, so a stored 2 s interval or the Oregon region
+// was almost always the old default, not a choice. Move those to the new defaults once.
+const V1_DEFAULT_INTERVAL = 2;
+const V1_DEFAULT_REGION = "Oregon, USA (Pacific Northwest)";
+export function migrateSettings(stored, timeZone) {
+  const s = Object.assign({}, stored || {});
+  if (!(s.schema >= SETTINGS_SCHEMA)) {
+    if (s.intervalSec === V1_DEFAULT_INTERVAL && (s.provider || "gemini") === "gemini") s.intervalSec = DEFAULT_SETTINGS.intervalSec;
+    if (s.region === V1_DEFAULT_REGION && timeZone !== "America/Los_Angeles") s.region = "";
+    s.schema = SETTINGS_SCHEMA;
+  }
+  return s;
+}
+
+// What the prompt says about location. A typed region wins; otherwise the phone's time zone
+// (e.g. "Australia/Sydney") is enough for the AI to get the hemisphere and climate right.
+export function regionForPrompt(region, timeZone) {
+  const r = String(region || "").trim();
+  if (r) return r;
+  const tz = String(timeZone || "").trim();
+  if (tz.includes("/")) return "not set by the user; the phone's time zone is " + tz + ", so infer the likely climate and hemisphere from that";
+  return "unknown; give advice that depends on the local season and say so";
+}
 
 /* ------------------------------------------------------------------ prompts */
 
@@ -33,7 +62,7 @@ export function formatToday(d) {
   return d.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 }
 
-export function buildLivePrompt({ now = new Date(), region = DEFAULT_SETTINGS.region } = {}) {
+export function buildLivePrompt({ now = new Date(), region = regionForPrompt("", "") } = {}) {
   return [
     "You are Trim Guide, a careful gardener's assistant. The image is ONE camera frame of a shrub, hedge or plant that a homeowner is about to prune by hand.",
     "Today's date: " + formatToday(now) + ". Location / climate: " + region + ".",
@@ -55,7 +84,7 @@ export function buildLivePrompt({ now = new Date(), region = DEFAULT_SETTINGS.re
   ].join("\n");
 }
 
-export function buildCheckPrompt({ now = new Date(), region = DEFAULT_SETTINGS.region, hasBefore = false } = {}) {
+export function buildCheckPrompt({ now = new Date(), region = regionForPrompt("", ""), hasBefore = false } = {}) {
   return [
     "You are Trim Guide, a careful gardener's assistant. A homeowner just pruned a shrub or hedge by hand and wants an honest critique of the result.",
     hasBefore
@@ -161,7 +190,7 @@ export class AiError extends Error {
   constructor(kind, message, extra) {
     super(message);
     this.name = "AiError";
-    this.kind = kind; // auth | rate | quota | model | bad | server | network | blocked | nokey | timeout
+    this.kind = kind; // auth | rate | daily | quota | model | bad | server | network | blocked | nokey | timeout | aborted
     Object.assign(this, extra || {});
   }
 }
@@ -170,6 +199,7 @@ export function classifyHttpError(provider, status, bodyText, headers) {
   let msg = "";
   let code = "";
   let retryAfter = null;
+  let perDay = false;
   try {
     const j = JSON.parse(bodyText);
     msg = (j.error && (j.error.message || j.error.status)) || "";
@@ -182,7 +212,12 @@ export function classifyHttpError(provider, status, bodyText, headers) {
         if (m) retryAfter = Math.ceil(parseFloat(m[1]));
       }
       if (d && d.reason === "API_KEY_INVALID") code += " API_KEY_INVALID";
+      // Gemini QuotaFailure: quotaId "GenerateRequestsPerDayPerProjectPerModel-FreeTier" = daily cap, not a short burst limit
+      if (d && Array.isArray(d.violations)) {
+        for (const v of d.violations) if (v && /perday/i.test(String(v.quotaId || "") + String(v.quotaMetric || ""))) perDay = true;
+      }
     }
+    if (/requests per day|\(rpd\)/i.test(msg)) perDay = true;
     if (j.error && j.error.code === "invalid_api_key") code += " invalid_api_key";
     if (j.error && j.error.code === "insufficient_quota") code += " insufficient_quota";
     if (j.error && j.error.code === "model_not_found") code += " model_not_found";
@@ -200,6 +235,10 @@ export function classifyHttpError(provider, status, bodyText, headers) {
   if (status === 429) {
     if (/insufficient_quota|exceeded your current quota|billing/.test(low) && provider === "openai")
       return new AiError("quota", "OpenAI says this key is out of credit. Add billing at platform.openai.com or switch to Gemini.", { status });
+    if (perDay)
+      return new AiError("daily", provider === "openai"
+        ? "OpenAI's daily request limit for this model is used up. Try again later or pick another model in Settings."
+        : "Today's free Gemini requests for this model are used up (they reset at midnight Pacific time). Pick another model in Settings, or turn on billing in Google AI Studio.", { status });
     return new AiError("rate", who + " rate limit hit (too many requests or free-tier quota used up). Slowing down" + (retryAfter ? " - retry in ~" + retryAfter + "s" : "") + ".", { status, retryAfter });
   }
   if (status === 404 || /model_not_found|is not found|not supported for generatecontent/.test(low))
@@ -380,8 +419,30 @@ export function cameraPitchDeg(u) {
 }
 
 export function angleBetween(u, v) {
-  const d = clamp(u[0] * v[0] + u[1] * v[1] + u[2] * v[2], -1, 1);
+  const nu = Math.hypot(u[0], u[1], u[2]) || 1, nv = Math.hypot(v[0], v[1], v[2]) || 1;
+  const d = clamp((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (nu * nv), -1, 1);
   return deg(Math.acos(d));
+}
+
+// Direction the rear camera looks (device -z) in world axes, from W3C alpha/beta/gamma.
+// Don't compare raw alpha instead: near upright (beta ~ 90) the Euler angles hit gimbal lock and a 2° roll
+// can swing alpha by 90°, while this vector only moves by the real 2°.
+export function cameraAim(alpha, beta, gamma) {
+  const a = rad(alpha || 0), b = rad(beta), g = rad(gamma);
+  const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g);
+  // third column of R = Rz(alpha) Rx(beta) Ry(gamma) is the device z axis; the camera faces the other way
+  return [-(ca * sg + sa * sb * cg), -(sa * sg - ca * sb * cg), -(cb * cg)];
+}
+
+// How far the view has turned between two poses { u, aim } (degrees): pan/tilt from the camera aim,
+// roll/tilt from world-up in device axes.
+export function viewChangeDeg(now, then) {
+  return Math.max(angleBetween(now.aim, then.aim), angleBetween(now.u, then.u));
+}
+
+// Guide opacity factor: full until the view has turned 6°, fading to 35% by 28°.
+export function staleFactorFor(movedDeg) {
+  return clamp(1 - (movedDeg - 6) / 22, 0.35, 1);
 }
 
 export function describeTilt(angleDeg, levelWithin = 1.5) {
