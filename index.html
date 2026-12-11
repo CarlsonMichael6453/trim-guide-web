@@ -55,7 +55,7 @@
 
 <!-- Snap check result -->
 <section id="checkView" class="sheetview" hidden>
-  <div id="stillWrap"><img id="stillImg" alt="Your photo for the check"></div>
+  <div id="stillWrap"><div id="stillBox"><img id="stillImg" alt="Your photo for the check"></div></div>
   <div id="checkSheet" class="sheet">
     <div id="checkBusy" class="busy">Checking your work…</div>
     <div id="checkResult" hidden>
@@ -84,7 +84,7 @@
     <p id="welcomeKey" class="keystatus"></p>
     <button id="btnStart" class="btn primary wide">Start camera</button>
     <button id="btnWelcomeSettings" class="btn secondary wide">Settings &amp; API key</button>
-    <p id="welcomeErr" class="err" hidden></p>
+    <p id="welcomeErr" class="err" role="alert" hidden></p>
     <p class="fine">Trim Guide v<span id="ver"></span> · © KoiFlame Studios LLC</p>
   </div>
 </section>
@@ -111,6 +111,7 @@
         <select id="geminiModelSel"></select>
       </label>
       <input id="geminiModelCustom" type="text" class="custom" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="custom model id" hidden>
+      <p class="help">Free keys get a limited number of calls per minute and per day, fewest on the bigger models. Flash-Lite lasts longest.</p>
     </div>
 
     <div id="openaiBox" hidden>
@@ -124,15 +125,16 @@
       <input id="openaiModelCustom" type="text" class="custom" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="custom model id" hidden>
     </div>
 
-    <label class="field">Analyze every <b id="intervalVal">2</b> seconds
-      <input id="interval" type="range" min="1" max="10" step="0.5" value="2">
+    <label class="field">Analyze every <b id="intervalVal">5</b> seconds
+      <input id="interval" type="range" min="1" max="10" step="0.5" value="5">
     </label>
-    <p class="help">Slower = fewer API calls (free tiers have limits). The app also skips a call when the view hasn't changed.</p>
+    <p class="help">Slower = fewer API calls. On a free Gemini key, keep this at 5 seconds or more. The app also skips a call when the view hasn't changed.</p>
     <label class="check"><input id="skipUnchanged" type="checkbox"> Skip calls when the view hasn't changed</label>
 
     <label class="field">Where are you? (for season advice)
       <input id="region" type="text" autocomplete="off" spellcheck="false">
     </label>
+    <p class="help">Your town or region, e.g. "Portland, Oregon". Leave it empty to go by your phone's time zone.</p>
 
     <div class="row">
       <button id="btnTest" class="btn secondary">Test connection</button>

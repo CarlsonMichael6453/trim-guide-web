@@ -8,7 +8,9 @@ A KoiFlame Studios LLC prototype. Static site (plain HTML/CSS/JS, no build step,
 1. Open the page on your phone (HTTPS is required for the camera).
 2. Settings → choose **Google Gemini** (default, free tier) or **OpenAI**, paste **your own API key**. It is stored only in this browser's localStorage and sent only to the provider you picked.
 3. Start camera → allow Camera and Motion access.
-4. Guides refresh about every 2 s (adjustable). **Lock** freezes them (and stops AI calls); **Snap check** critiques your finished cut.
+4. Guides refresh about every 5 s (adjustable; free Gemini keys have per-minute and per-day limits). **Lock** freezes them (and stops AI calls); **Snap check** critiques your finished cut.
+
+Season advice uses the town or region you type in Settings, or your phone's time zone if you leave it empty.
 
 Guides are suggestions, not gospel. Never cut more than about a third of a plant at once.
 
@@ -23,4 +25,6 @@ No ads, analytics, cookies or accounts. No API key is in this repository. Camera
 node --test tests/lib.test.mjs          # unit tests (parsing, normalization, level math, request builders)
 python3 -m http.server 8000             # serve locally (localhost counts as a secure context for the camera)
 python3 tests/e2e.py http://localhost:8000/ shrub.jpg out/   # headless Chrome, fake camera, mocked AI replies
+python3 tests/regressions.py http://localhost:8000/ shrub.jpg out/   # v0.1.1 bug fixes: guide fading, Snap check cancel, pins, region, quotas
 ```
+The two real-network checks in `e2e.py` are skipped (not passed) when the machine can't reach Google or OpenAI.

@@ -162,3 +162,74 @@ test("prompts contain date and region", () => {
   assert.match(p, /Oregon/);
   assert.match(L.buildCheckPrompt({ hasBefore: true }), /BEFORE/);
 });
+
+/* ---------------------------------------------------------- v0.1.1 regressions */
+
+const poseOf = (e) => ({ u: L.upInDevice(e.beta, e.gamma), aim: L.cameraAim(e.alpha, e.beta, e.gamma) });
+
+test("camera aim points where the rear camera looks", () => {
+  const upright = L.cameraAim(0, 90, 0); // upright portrait, facing alpha=0
+  assert.ok(Math.abs(upright[1] - 1) < 1e-9 && Math.abs(upright[2]) < 1e-9);
+  const flat = L.cameraAim(0, 0, 0); // lying flat, screen up: camera looks at the ground
+  assert.ok(Math.abs(flat[2] + 1) < 1e-9);
+});
+
+test("near upright, a 2° wobble is not mistaken for a big move (gimbal lock)", () => {
+  // the same phone tipped back 2° vs rolled 2°: alpha differs by 90°, the view barely changed
+  const A = { alpha: 0, beta: 92, gamma: 0 }, B = { alpha: 90, beta: 88, gamma: -90 };
+  const moved = L.viewChangeDeg(poseOf(A), poseOf(B));
+  assert.ok(moved < 3, "moved " + moved);
+  assert.equal(L.staleFactorFor(moved), 1);
+});
+
+test("a real 40° pan is detected and fades the guides", () => {
+  const moved = L.viewChangeDeg(poseOf({ alpha: 0, beta: 60, gamma: 0 }), poseOf({ alpha: 40, beta: 60, gamma: 0 }));
+  assert.ok(moved > 30 && moved < 41, "moved " + moved);
+  assert.equal(L.staleFactorFor(moved), 0.35);
+  assert.equal(L.staleFactorFor(0), 1);
+});
+
+test("settings migration from v0.1.0 defaults", () => {
+  const old = { provider: "gemini", geminiKey: "K", intervalSec: 2, region: "Oregon, USA (Pacific Northwest)", skipUnchanged: true };
+  const sydney = L.migrateSettings(old, "Australia/Sydney");
+  assert.equal(sydney.intervalSec, 5);
+  assert.equal(sydney.region, "");
+  assert.equal(sydney.geminiKey, "K");
+  assert.equal(sydney.schema, L.SETTINGS_SCHEMA);
+  assert.equal(L.migrateSettings(old, "America/Los_Angeles").region, old.region); // may really live in Oregon
+  assert.equal(L.migrateSettings({ ...old, provider: "openai" }, "Europe/London").intervalSec, 2); // paid key: keep
+  const chosen = { ...old, schema: L.SETTINGS_SCHEMA };
+  assert.deepEqual(L.migrateSettings(chosen, "Australia/Sydney"), chosen); // saved by v0.1.1: the user's own choice
+  assert.ok(L.DEFAULT_SETTINGS.intervalSec >= 4);
+  assert.equal(L.DEFAULT_SETTINGS.region, "");
+});
+
+test("region for the prompt: typed region, else the phone's time zone", () => {
+  assert.equal(L.regionForPrompt("Portland, Oregon", "Australia/Sydney"), "Portland, Oregon");
+  assert.match(L.regionForPrompt("", "Australia/Sydney"), /Australia\/Sydney/);
+  assert.doesNotMatch(L.regionForPrompt("", "Australia/Sydney"), /Oregon/);
+  assert.match(L.regionForPrompt("  ", ""), /unknown/);
+  assert.match(L.buildLivePrompt({ region: L.regionForPrompt("", "Europe/Berlin") }), /Europe\/Berlin/);
+  assert.doesNotMatch(L.buildLivePrompt(), /Oregon/);
+});
+
+test("a used-up daily quota pauses instead of retrying all day", () => {
+  const body = (quotaId) => JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "You exceeded your current quota.", details: [
+    { "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ quotaMetric: "generativelanguage.googleapis.com/generate_content_free_tier_requests", quotaId }] },
+    { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "21s" }] } });
+  const day = L.classifyHttpError("gemini", 429, body("GenerateRequestsPerDayPerProjectPerModel-FreeTier"));
+  assert.equal(day.kind, "daily");
+  assert.match(day.message, /midnight Pacific/);
+  const minute = L.classifyHttpError("gemini", 429, body("GenerateRequestsPerMinutePerProjectPerModel-FreeTier"));
+  assert.equal(minute.kind, "rate");
+  assert.equal(minute.retryAfter, 21);
+  const oai = (m) => JSON.stringify({ error: { message: m, code: "rate_limit_exceeded" } });
+  assert.equal(L.classifyHttpError("openai", 429, oai("Rate limit reached for gpt-5.6-luna on requests per day (RPD): Limit 200, Used 200")).kind, "daily");
+  assert.equal(L.classifyHttpError("openai", 429, oai("Rate limit reached for gpt-5.6-luna on requests per min (RPM): Limit 3")).kind, "rate");
+});
+
+test("model labels don't promise free use of the bigger Gemini models", () => {
+  const lab = Object.fromEntries(L.GEMINI_MODELS.map((m) => [m.id, m.label]));
+  assert.doesNotMatch(lab["gemini-3.8-flash"], /\(free tier\)/);
+  assert.doesNotMatch(lab["gemini-4-hydrogen"], /free tier/);
+});

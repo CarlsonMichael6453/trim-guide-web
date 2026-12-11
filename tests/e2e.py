@@ -33,6 +33,9 @@ results = []
 def check(name, cond, detail=""):
     results.append((name, bool(cond), detail))
     print(("PASS " if cond else "FAIL ") + name + ((" - " + str(detail)) if detail else ""))
+def skip(name, why):
+    results.append((name, None, why))
+    print("SKIP " + name + " - " + why)
 
 def new_page(p, extra_init=None):
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome", headless=True, args=[
@@ -104,7 +107,8 @@ with sync_playwright() as p:
     check("frame is JPEG <=640px", img["mimeType"] == "image/jpeg" and max(im.size) <= 640 and max(im.size) >= 400, im.size)
     check("aspect matches visible screen (cover crop)", abs(im.size[0]/im.size[1] - 390/844) < 0.02, im.size)
     check("json mime requested", r0["body"]["generationConfig"]["responseMimeType"] == "application/json")
-    check("prompt has date+region", re.search(r"December \d+, 2026", prt[-1]["text"]) is not None and "Oregon" in prt[-1]["text"])
+    today = re.escape(time.strftime("%B")) + r" \d+, " + time.strftime("%Y")
+    check("prompt has date+region", re.search(today, prt[-1]["text"]) is not None and re.search(r"Location / climate: \S", prt[-1]["text"]) is not None)
     # draw check: yellow pixels in overlay near cut line 1 (y~0.65)
     px = page.evaluate("""() => { const c=document.getElementById('overlay'); const x=c.getContext('2d'); const W=c.width,H=c.height;
       let yellow=0, cyan=0, rows=new Set(); const d=x.getImageData(0,0,W,H).data;
@@ -207,21 +211,42 @@ with sync_playwright() as p:
     page.screenshot(path=OUT+"/10-camdenied.png")
     b.close()
 
-    # ---------------- 5: REAL network, bad keys (no mock) -> proves CORS + error classification against real endpoints
+    # ---------------- 5: REAL network, bad keys (no mock) -> proves CORS + error classification against real endpoints.
+    # First ask each provider directly (outside the browser, so no CORS). Only if that comes back as the provider's
+    # own bad-key error is the network path real; otherwise SKIP, instead of passing on a plain network failure.
+    probes = {
+        "gemini": ("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                   {"x-goog-api-key": "BADKEY-for-testing-only", "content-type": "application/json"}, "API_KEY_INVALID"),
+        "openai": ("https://api.openai.com/v1/chat/completions",
+                   {"authorization": "Bearer sk-BADKEY-for-testing-only", "content-type": "application/json"}, "invalid_api_key"),
+    }
+    api = p.request.new_context()
     for prov, key in (("gemini", "BADKEY-for-testing-only"), ("openai", "sk-BADKEY-for-testing-only")):
+        name = "REAL " + prov + " endpoint, bad key -> friendly auth error"
+        url, hdrs, marker = probes[prov]
+        try:
+            reachable = marker in api.post(url, headers=hdrs, data="{}", timeout=15000).text()
+        except Exception:
+            reachable = False
+        if not reachable:
+            skip(name, "can't reach " + prov + " from this machine")
+            continue
         b, page, logs = new_page(p)
         page.goto(SITE); page.wait_for_selector("#welcome")
         set_provider(page, prov, key, interval=1)
         page.click("#btnStart"); page.wait_for_selector("#hudTop:not([hidden])", timeout=15000)
         try:
             page.wait_for_selector("#banner:not([hidden])", timeout=20000)
-            t = page.inner_text("#banner")
-            check("REAL " + prov + " endpoint, bad key -> friendly auth error", "not valid" in t.lower() or ("key" in t.lower() and prov == "openai"), t)
+            t = page.inner_text("#banner").lower()
+            # If the browser hides OpenAI's 401 (CORS), the app's no-answer message that names the key is the right one.
+            check(name, "not valid" in t or (prov == "openai" and "key is wrong" in t), t)
         except Exception as e:
-            check("REAL " + prov + " endpoint, bad key -> friendly auth error", False, str(e)[:120] + " logs=" + str(logs[-3:]))
+            check(name, False, str(e)[:120] + " logs=" + str(logs[-3:]))
         page.screenshot(path=OUT+"/11-real-badkey-" + prov + ".png")
         b.close()
+    api.dispose()
 
-fails = [r for r in results if not r[1]]
-print("\nSUMMARY: %d passed, %d failed" % (len(results)-len(fails), len(fails)))
+fails = [r for r in results if r[1] is False]
+skips = [r for r in results if r[1] is None]
+print("\nSUMMARY: %d passed, %d failed, %d skipped" % (len(results)-len(fails)-len(skips), len(fails), len(skips)))
 sys.exit(1 if fails else 0)
